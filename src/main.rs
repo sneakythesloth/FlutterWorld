@@ -377,7 +377,6 @@ const PLAYER_MAX_Y: f32 = WINDOW_HEIGHT as f32 / 2.0 - PLAYER_MARGIN;
 
 // Collision extents of the bird and the floor, in world pixels (collider polygon * sprite scale).
 const BIRD_HALF_W: f32 = 30.5;
-#[cfg(test)]
 const BIRD_HALF_H: f32 = 22.5;
 #[cfg(test)]
 const FLOOR_TOP_Y: f32 = -305.0;
@@ -411,16 +410,23 @@ const BARS: f32 = 990.0; // layer: in front of everything
 // Every pillar is the same tall sprite. The gap's size and height are set by sliding the bottom
 // pillar down and the top pillar up, and the ends that slide out of view are hidden behind the
 // floor and past the top of the stage.
-const PILLAR_IMAGE: &str = "sprite/flutter/long_pillar.png";
+const PILLAR_IMAGE: &str = "sprite/flutter/tall_pillar.png";
 const PILLAR_SCALE: f32 = 0.3;
-const PILLAR_LENGTH: f32 = 1120.0 * PILLAR_SCALE;
-const PILLAR_EDGE: f32 = 168.0; // sprite centre to its gap-facing collider edge (559.98 * scale)
+const PILLAR_LENGTH: f32 = 1600.0 * PILLAR_SCALE;
+const PILLAR_EDGE: f32 = PILLAR_LENGTH / 2.0; // sprite centre to its gap-facing collider edge
 const PILLAR_HALF_W: f32 = 39.0;
 const NUM_PILLARS: usize = 5;
 const FIRST_PILLAR_X: f32 = 1000.0;
+#[cfg(test)]
 const FLOOR_HIDE_Y: f32 = -310.0; // a bottom pillar's lower end must reach at least this far down
+#[cfg(test)]
 const CEILING_COVER_Y: f32 = STAGE_HALF_H; // a top pillar must reach the top of the stage
-const PILLAR_CENTERS: [f32; NUM_PILLARS] = [21.0, 122.0, 230.0, 70.0, 175.0]; // preferred gap heights
+// Where each pillar's gap sits in the range of heights: 0 is the lowest, 1 the highest.
+const PILLAR_HEIGHTS: [f32; NUM_PILLARS] = [0.0, 0.48, 1.0, 0.23, 0.74];
+const GAP_MIDDLE: f32 = 40.0; // the middle of that range, about halfway up the flying space
+// How far the bird has to move to get from the lowest gap through to the highest, whatever the gap
+// size. Without this there is a height that clears every pillar, and the bird can just sit there.
+const FORCED_MOVE: f32 = 80.0;
 
 // The AI that plays behind the menu.
 const AI_FLAP_BELOW: f32 = 20.0; // start flapping when this far below the gap's centre
@@ -539,13 +545,12 @@ struct Pair {
     e_t: f32, // bottom edge of the top pillar
 }
 
-/// Height of the middle of a gap. Pillars have a fixed length, so how high or low a gap of this
-/// size can sit is limited: the bottom pillar must still reach the floor and the top pillar the
-/// top of the stage.
+/// Height of the middle of a gap. The bigger the gap, the wider the range of heights, so that the
+/// highest and lowest never overlap enough for one height to get through both. The furthest ones
+/// can run into the floor or past the top of the window, leaving a pillar on one side only.
 fn gap_center(index: usize, gap: f32) -> f32 {
-    let min = CEILING_COVER_Y - PILLAR_LENGTH - gap / 2.0;
-    let max = FLOOR_HIDE_Y + PILLAR_LENGTH + gap / 2.0;
-    PILLAR_CENTERS[index % NUM_PILLARS].clamp(min, max)
+    let range = gap - 2.0 * BIRD_HALF_H + FORCED_MOVE;
+    GAP_MIDDLE + (PILLAR_HEIGHTS[index % NUM_PILLARS] - 0.5) * range
 }
 
 fn pair_for(index: usize, x: f32, gap: f32) -> Pair {
@@ -1964,6 +1969,22 @@ mod tests {
                 );
                 assert!((pair.e_t - pair.e_b - gap).abs() < 0.01);
             }
+        }
+    }
+
+    #[test]
+    fn no_single_height_gets_through_every_pillar() {
+        for (level, scale) in GAP_SCALE.into_iter().enumerate() {
+            let pairs: [Pair; NUM_PILLARS] =
+                std::array::from_fn(|i| pair_for(i, 0.0, BASE_GAP * scale));
+            // The lowest the bird's centre can be and clear every bottom pillar, and the highest
+            // it can be and clear every top one.
+            let floor = pairs.iter().map(|p| p.e_b).fold(FLOOR_TOP_Y, f32::max) + BIRD_HALF_H;
+            let ceiling = pairs.iter().map(|p| p.e_t).fold(f32::INFINITY, f32::min) - BIRD_HALF_H;
+            assert!(
+                floor > ceiling,
+                "at gap level {level} the bird can sit anywhere from {floor} to {ceiling}"
+            );
         }
     }
 
